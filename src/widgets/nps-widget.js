@@ -23,6 +23,31 @@ var initNPSWidget;
   'use strict';
 
   // Main widget class
+  // Uma busca de nps_campaigns por URL em cada carga da página (ClickUp 17tn9ea5f1t): reactInitNPSWidget
+  // cria até três instâncias (temporária, verificação e final) e cada shouldSkipWidget buscava de novo.
+  // Falha (rede) sai do cache, para uma chamada seguinte poder tentar outra vez.
+  const campaignLookups = new Map();
+  function lookupCampaigns(url, apiKey) {
+    const key = url + '\n' + apiKey;
+    if (!campaignLookups.has(key)) {
+      const pending = fetch(url, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: apiKey,
+          Authorization: `Bearer ${apiKey}`
+        }
+      }).then(async (resp) => ({
+        ok: resp.ok,
+        status: resp.status,
+        campaigns: resp.ok ? await resp.json() : null
+      }));
+      pending.catch(() => campaignLookups.delete(key));
+      campaignLookups.set(key, pending);
+    }
+    return campaignLookups.get(key);
+  }
+
   class NPSWidget {
     // Constantes para categorias NPS
     static NPS_DETRACTOR_MAX = 6;
@@ -147,21 +172,14 @@ var initNPSWidget;
           console.log('Widget NPS: buscando campanha ativa automaticamente em', campaignUrl);
         }
 
-        const campaignResp = await fetch(campaignUrl, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            apikey: this.config.apiKey,
-            Authorization: `Bearer ${this.config.apiKey}`
-          }
-        });
+        const campaignResp = await lookupCampaigns(campaignUrl, this.config.apiKey);
 
         if (!campaignResp.ok) {
           console.warn('Widget NPS: não foi possível verificar campanha, pulando widget por segurança.', campaignResp.status);
           return true;
         }
 
-        const campaigns = await campaignResp.json();
+        const campaigns = campaignResp.campaigns;
         const campaign = campaigns[0];
 
         if (!campaign) {
