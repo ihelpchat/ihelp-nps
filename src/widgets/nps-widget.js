@@ -23,12 +23,11 @@ var initNPSWidget;
   'use strict';
 
   // Main widget class
-  // Uma busca de nps_campaigns por URL em cada carga da página (ClickUp 17tn9ea5f1t): reactInitNPSWidget
+  // Uma busca de nps_campaigns por campanha/contexto em cada carga da página (ClickUp 17tn9ea5f1t): reactInitNPSWidget
   // cria até três instâncias (temporária, verificação e final) e cada shouldSkipWidget buscava de novo.
-  // Falha (rede) sai do cache, para uma chamada seguinte poder tentar outra vez.
+  // Falha de rede ou HTTP sai do cache, para uma chamada seguinte poder tentar outra vez.
   const campaignLookups = new Map();
-  function lookupCampaigns(url, apiKey) {
-    const key = url + '\n' + apiKey;
+  function lookupCampaigns(url, apiKey, key) {
     if (!campaignLookups.has(key)) {
       const pending = fetch(url, {
         method: 'GET',
@@ -37,12 +36,25 @@ var initNPSWidget;
           apikey: apiKey,
           Authorization: `Bearer ${apiKey}`
         }
-      }).then(async (resp) => ({
-        ok: resp.ok,
-        status: resp.status,
-        campaigns: resp.ok ? await resp.json() : null
-      }));
-      pending.catch(() => campaignLookups.delete(key));
+      }).then(async (resp) => {
+        const result = {
+          ok: resp.ok,
+          status: resp.status,
+          campaigns: resp.ok ? await resp.json() : null
+        };
+
+        if (!resp.ok) {
+          if (campaignLookups.get(key) === pending)
+            campaignLookups.delete(key);
+          return result;
+        }
+
+        return result;
+      });
+      pending.catch(() => {
+        if (campaignLookups.get(key) === pending)
+          campaignLookups.delete(key);
+      });
       campaignLookups.set(key, pending);
     }
     return campaignLookups.get(key);
@@ -79,6 +91,13 @@ var initNPSWidget;
           options.campaignsApiUrl ||
           (options.apiUrl ? options.apiUrl.replace('nps_feedback', 'nps_campaigns') : null)
       };
+      // campaignId muda depois da descoberta automática. A chave permanece ligada ao
+      // endpoint/credencial/modo originais, para o show() reutilizar somente esse contexto.
+      this.campaignLookupKey = [
+        this.config.campaignsApiUrl,
+        this.config.apiKey,
+        this.config.campaignId == null ? 'auto' : `id:${this.config.campaignId}`
+      ].join('\n');
       
       // Definição das perguntas extras para administradores
       this.extraQuestions = [
@@ -172,7 +191,7 @@ var initNPSWidget;
           console.log('Widget NPS: buscando campanha ativa automaticamente em', campaignUrl);
         }
 
-        const campaignResp = await lookupCampaigns(campaignUrl, this.config.apiKey);
+        const campaignResp = await lookupCampaigns(campaignUrl, this.config.apiKey, this.campaignLookupKey);
 
         if (!campaignResp.ok) {
           console.warn('Widget NPS: não foi possível verificar campanha, pulando widget por segurança.', campaignResp.status);
